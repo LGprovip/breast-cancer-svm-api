@@ -19,6 +19,7 @@ def get_connection() -> sqlite3.Connection:
     return connection
 
 
+
 @contextmanager
 def db_connection():
     connection = get_connection()

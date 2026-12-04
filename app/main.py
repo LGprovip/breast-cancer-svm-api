@@ -84,8 +84,6 @@ model = joblib.load(MODEL_PATH)
 
 with open(METADATA_PATH, "r", encoding="utf-8") as file:
     metadata = json.load(file)
-
-
 FEATURE_NAMES = metadata["feature_names"]
 CLASS_MAPPING = metadata["class_mapping"]
 
