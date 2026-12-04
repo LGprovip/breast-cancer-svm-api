@@ -1,6 +1,5 @@
 
 """SQLite database for Breast Cancer SVM FastAPI."""
-
 import json
 import sqlite3
 from pathlib import Path
