@@ -1,28 +1,26 @@
-
 """SQLite database for Breast Cancer SVM FastAPI."""
 
-import json
-import sqlite3
-from pathlib import Path
-from typing import Any, Optional
 from contextlib import contextmanager
+import json
+from pathlib import Path
+import sqlite3
+from typing import Any, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATABASE_PATH = BASE_DIR / "database.db"
 
 
-def get_connection() -> sqlite3.Connection:
-    connection = sqlite3.connect(DATABASE_PATH, timeout=15)
+def get_connection(db_path: Path = DATABASE_PATH) -> sqlite3.Connection:
+    connection = sqlite3.connect(db_path, timeout=15)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
+    connection.execute("PRAGMA busy_timeout = 5000")
     return connection
 
 
-
 @contextmanager
-def db_connection():
-    connection = get_connection()
+def db_connection(db_path: Path = DATABASE_PATH):
+    connection = get_connection(db_path)
     try:
         yield connection
         connection.commit()
@@ -36,14 +34,14 @@ def db_connection():
 def _columns(connection: sqlite3.Connection, table: str) -> set[str]:
     return {
         row["name"]
-        for row in connection.execute(f"PRAGMA table_info({table})")
+        for row in connection.execute(f"PRAGMA table_info({table})").fetchall()
     }
 
 
-def init_database() -> None:
-    """Create tables and safely update the existing users table."""
-
-    with db_connection() as connection:
+def init_database(db_path: Path = DATABASE_PATH) -> None:
+    """Create tables, indexes, and apply safe column migrations."""
+    with db_connection(db_path) as connection:
+        connection.execute("PRAGMA journal_mode = WAL")
 
         # USERS
         connection.execute("""
@@ -52,18 +50,18 @@ def init_database() -> None:
                 username TEXT UNIQUE NOT NULL,
                 email TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user',
+                is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
 
         user_columns = _columns(connection, "users")
-
         if "role" not in user_columns:
             connection.execute("""
                 ALTER TABLE users
                 ADD COLUMN role TEXT NOT NULL DEFAULT 'user'
             """)
-
         if "is_active" not in user_columns:
             connection.execute("""
                 ALTER TABLE users
@@ -92,10 +90,9 @@ def init_database() -> None:
             CREATE INDEX IF NOT EXISTS idx_predictions_user_date
             ON predictions(user_id, created_at DESC)
         """)
-
         connection.execute("""
-            CREATE INDEX IF NOT EXISTS idx_predictions_label
-            ON predictions(predicted_label)
+            CREATE INDEX IF NOT EXISTS idx_predictions_class
+            ON predictions(predicted_class)
         """)
 
         # MODEL LOGS
@@ -123,51 +120,67 @@ def init_database() -> None:
 def create_user(
     username: str,
     email: str,
-    password_hash: str
+    password_hash: str,
+    role: str = "user",
 ) -> Optional[int]:
+    if role not in {"admin", "user"}:
+        raise ValueError("role must be 'admin' or 'user'")
+
+    clean_username = username.strip()
+    clean_email = email.strip().lower()
 
     try:
         with db_connection() as connection:
-
-            cursor = connection.execute("""
-                INSERT INTO users (
-                    username,
-                    email,
-                    password_hash
-                )
-                VALUES (?, ?, ?)
-            """, (
-                username,
-                email,
-                password_hash
-            ))
-
+            cursor = connection.execute(
+                """
+                INSERT INTO users (username, email, password_hash, role)
+                VALUES (?, ?, ?, ?)
+                """,
+                (clean_username, clean_email, password_hash, role),
+            )
             return cursor.lastrowid
-
     except sqlite3.IntegrityError:
         return None
 
 
-def get_user_by_username(username: str):
-
+def get_user_auth_by_username(username: str) -> Optional[dict[str, Any]]:
+    """Dùng nội bộ cho xác thực đăng nhập."""
     with db_connection() as connection:
-
-        return connection.execute("""
-            SELECT *
+        row = connection.execute(
+            """
+            SELECT id, username, email, password_hash, role, is_active, created_at
             FROM users
             WHERE username = ?
-        """, (username,)).fetchone()
+            """,
+            (username.strip(),),
+        ).fetchone()
+    return dict(row) if row else None
 
 
-def get_user_by_id(user_id: int):
-
+def get_user_by_username(username: str) -> Optional[dict[str, Any]]:
     with db_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT id, username, email, role, is_active, created_at
+            FROM users
+            WHERE username = ?
+            """,
+            (username.strip(),),
+        ).fetchone()
+    return dict(row) if row else None
 
-        return connection.execute("""
-            SELECT *
+
+def get_user_by_id(user_id: int) -> Optional[dict[str, Any]]:
+    with db_connection() as connection:
+        row = connection.execute(
+            """
+            SELECT id, username, email, role, is_active, created_at
             FROM users
             WHERE id = ?
-        """, (user_id,)).fetchone()
+            """,
+            (user_id,),
+        ).fetchone()
+    return dict(row) if row else None
 
 
 # =====================================================
@@ -181,12 +194,11 @@ def save_prediction(
     predicted_label: str,
     probability_malignant: float,
     probability_benign: float,
-    model_version: str
+    model_version: str,
 ) -> int:
-
     with db_connection() as connection:
-
-        cursor = connection.execute("""
+        cursor = connection.execute(
+            """
             INSERT INTO predictions (
                 user_id,
                 input_data,
@@ -197,50 +209,59 @@ def save_prediction(
                 model_version
             )
             VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (
-            user_id,
-            json.dumps(input_data, ensure_ascii=False),
-            predicted_class,
-            predicted_label,
-            probability_malignant,
-            probability_benign,
-            model_version
-        ))
+            """,
+            (
+                user_id,
+                json.dumps(input_data, ensure_ascii=False),
+                int(predicted_class),
+                predicted_label,
+                float(probability_malignant),
+                float(probability_benign),
+                str(model_version),
+            ),
+        )
+        return int(cursor.lastrowid)
 
-        return cursor.lastrowid
 
-
-def get_prediction(user_id: int, prediction_id: int):
-
+def get_prediction(user_id: int, prediction_id: int) -> Optional[dict[str, Any]]:
     with db_connection() as connection:
-
-        row = connection.execute("""
-            SELECT *
+        row = connection.execute(
+            """
+            SELECT
+                id,
+                user_id,
+                input_data,
+                predicted_class,
+                predicted_label,
+                probability_malignant,
+                probability_benign,
+                model_version,
+                created_at
             FROM predictions
             WHERE id = ? AND user_id = ?
-        """, (
-            prediction_id,
-            user_id
-        )).fetchone()
+            """,
+            (prediction_id, user_id),
+        ).fetchone()
 
     if row is None:
         return None
 
     result = dict(row)
-    result["input_data"] = json.loads(result["input_data"])
-
+    try:
+        result["input_data"] = json.loads(result["input_data"])
+    except (TypeError, json.JSONDecodeError):
+        result["input_data"] = {}
     return result
 
 
 def list_predictions(
     user_id: int,
     limit: int = 50,
-    offset: int = 0
-):
-
+    offset: int = 0,
+) -> dict[str, Any]:
     with db_connection() as connection:
-
-        rows = connection.execute("""
+        rows = connection.execute(
+            """
             SELECT
                 id,
                 user_id,
@@ -254,41 +275,36 @@ def list_predictions(
             WHERE user_id = ?
             ORDER BY created_at DESC, id DESC
             LIMIT ? OFFSET ?
-        """, (
-            user_id,
-            limit,
-            offset
-        )).fetchall()
+            """,
+            (user_id, limit, offset),
+        ).fetchall()
 
-        total = connection.execute("""
+        total = connection.execute(
+            """
             SELECT COUNT(*)
             FROM predictions
             WHERE user_id = ?
-        """, (user_id,)).fetchone()[0]
+            """,
+            (user_id,),
+        ).fetchone()[0]
 
     return {
         "items": [dict(row) for row in rows],
-        "total": total,
+        "total": int(total),
         "limit": limit,
-        "offset": offset
+        "offset": offset,
     }
 
 
-def delete_prediction(
-    user_id: int,
-    prediction_id: int
-) -> bool:
-
+def delete_prediction(user_id: int, prediction_id: int) -> bool:
     with db_connection() as connection:
-
-        cursor = connection.execute("""
+        cursor = connection.execute(
+            """
             DELETE FROM predictions
             WHERE id = ? AND user_id = ?
-        """, (
-            prediction_id,
-            user_id
-        ))
-
+            """,
+            (prediction_id, user_id),
+        )
         return cursor.rowcount > 0
 
 
@@ -296,65 +312,49 @@ def delete_prediction(
 # STATISTICS FUNCTIONS
 # =====================================================
 
-def get_prediction_stats(
-    user_id: Optional[int] = None
-):
-
-    where = "WHERE user_id = ?" if user_id is not None else ""
-    params = (user_id,) if user_id is not None else ()
+def get_prediction_stats(user_id: Optional[int] = None) -> dict[str, Any]:
+    where_clause = "WHERE user_id = ?" if user_id is not None else ""
+    params: tuple[Any, ...] = (user_id,) if user_id is not None else ()
 
     with db_connection() as connection:
-
-        row = connection.execute(f"""
+        row = connection.execute(
+            f"""
             SELECT
                 COUNT(*) AS total,
-
-                SUM(
-                    CASE
-                        WHEN predicted_label = 'Malignant'
-                        THEN 1 ELSE 0
-                    END
-                ) AS malignant,
-
-                SUM(
-                    CASE
-                        WHEN predicted_label = 'Benign'
-                        THEN 1 ELSE 0
-                    END
-                ) AS benign,
-
-                AVG(probability_malignant)
-                    AS avg_probability_malignant
-
+                COALESCE(SUM(CASE WHEN predicted_class = 0 THEN 1 ELSE 0 END), 0) AS malignant,
+                COALESCE(SUM(CASE WHEN predicted_class = 1 THEN 1 ELSE 0 END), 0) AS benign,
+                COALESCE(AVG(probability_malignant), 0.0) AS avg_probability_malignant
             FROM predictions
-            {where}
-        """, params).fetchone()
+            {where_clause}
+            """,
+            params,
+        ).fetchone()
 
-        recent = connection.execute(f"""
+        recent = connection.execute(
+            f"""
             SELECT
                 DATE(created_at) AS day,
                 COUNT(*) AS count
             FROM predictions
-            {where}
+            {where_clause}
             GROUP BY DATE(created_at)
             ORDER BY day DESC
             LIMIT 30
-        """, params).fetchall()
+            """,
+            params,
+        ).fetchall()
 
-    data = dict(row)
-
-    data["malignant"] = data["malignant"] or 0
-    data["benign"] = data["benign"] or 0
-
-    data["avg_probability_malignant"] = (
-        data["avg_probability_malignant"] or 0
-    )
-
-    data["daily"] = [
-        dict(item)
-        for item in reversed(recent)
-    ]
-
+    data = dict(row) if row else {
+        "total": 0,
+        "malignant": 0,
+        "benign": 0,
+        "avg_probability_malignant": 0.0,
+    }
+    data["total"] = int(data["total"] or 0)
+    data["malignant"] = int(data["malignant"] or 0)
+    data["benign"] = int(data["benign"] or 0)
+    data["avg_probability_malignant"] = float(data["avg_probability_malignant"] or 0.0)
+    data["daily"] = [dict(item) for item in reversed(recent)]
     return data
 
 
@@ -362,14 +362,10 @@ def get_prediction_stats(
 # ADMIN: USER MANAGEMENT
 # =====================================================
 
-def list_users(
-    limit: int = 100,
-    offset: int = 0
-):
-
+def list_users(limit: int = 100, offset: int = 0) -> dict[str, Any]:
     with db_connection() as connection:
-
-        rows = connection.execute("""
+        rows = connection.execute(
+            """
             SELECT
                 u.id,
                 u.username,
@@ -378,32 +374,22 @@ def list_users(
                 u.is_active,
                 u.created_at,
                 COUNT(p.id) AS prediction_count
-
             FROM users u
-
-            LEFT JOIN predictions p
-                ON p.user_id = u.id
-
+            LEFT JOIN predictions p ON p.user_id = u.id
             GROUP BY u.id
-
-            ORDER BY u.created_at DESC
-
+            ORDER BY u.created_at DESC, u.id DESC
             LIMIT ? OFFSET ?
-        """, (
-            limit,
-            offset
-        )).fetchall()
+            """,
+            (limit, offset),
+        ).fetchall()
 
-        total = connection.execute("""
-            SELECT COUNT(*)
-            FROM users
-        """).fetchone()[0]
+        total = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
     return {
         "items": [dict(row) for row in rows],
-        "total": total,
+        "total": int(total),
         "limit": limit,
-        "offset": offset
+        "offset": offset,
     }
 
 
@@ -411,14 +397,13 @@ def update_user(
     user_id: int,
     *,
     role: Optional[str] = None,
-    is_active: Optional[bool] = None
+    is_active: Optional[bool] = None,
 ) -> bool:
-
     if role is not None and role not in {"admin", "user"}:
         raise ValueError("role must be 'admin' or 'user'")
 
-    fields = []
-    values = []
+    fields: list[str] = []
+    values: list[Any] = []
 
     if role is not None:
         fields.append("role = ?")
@@ -434,24 +419,16 @@ def update_user(
     values.append(user_id)
 
     with db_connection() as connection:
-
         cursor = connection.execute(
             f"UPDATE users SET {', '.join(fields)} WHERE id = ?",
-            values
+            values,
         )
-
         return cursor.rowcount > 0
 
 
 def delete_user(user_id: int) -> bool:
-
     with db_connection() as connection:
-
-        cursor = connection.execute("""
-            DELETE FROM users
-            WHERE id = ?
-        """, (user_id,))
-
+        cursor = connection.execute("DELETE FROM users WHERE id = ?", (user_id,))
         return cursor.rowcount > 0
 
 
@@ -463,17 +440,16 @@ def save_model_log(
     model_name: str,
     model_version: str,
     *,
-    accuracy=None,
-    precision_score=None,
-    recall_score=None,
-    f1_score=None,
-    roc_auc=None,
-    notes=None
-):
-
+    accuracy: Optional[float] = None,
+    precision_score: Optional[float] = None,
+    recall_score: Optional[float] = None,
+    f1_score: Optional[float] = None,
+    roc_auc: Optional[float] = None,
+    notes: Optional[str] = None,
+) -> None:
     with db_connection() as connection:
-
-        connection.execute("""
+        connection.execute(
+            """
             INSERT INTO model_logs (
                 model_name,
                 model_version,
@@ -485,7 +461,6 @@ def save_model_log(
                 notes
             )
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-
             ON CONFLICT(model_name, model_version)
             DO UPDATE SET
                 accuracy = excluded.accuracy,
@@ -494,28 +469,27 @@ def save_model_log(
                 f1_score = excluded.f1_score,
                 roc_auc = excluded.roc_auc,
                 notes = excluded.notes
-        """, (
-            model_name,
-            model_version,
-            accuracy,
-            precision_score,
-            recall_score,
-            f1_score,
-            roc_auc,
-            notes
-        ))
+            """,
+            (
+                model_name,
+                model_version,
+                accuracy,
+                precision_score,
+                recall_score,
+                f1_score,
+                roc_auc,
+                notes,
+            ),
+        )
 
 
-def list_model_logs():
-
+def list_model_logs() -> list[dict[str, Any]]:
     with db_connection() as connection:
-
         rows = connection.execute("""
             SELECT *
             FROM model_logs
             ORDER BY created_at DESC, id DESC
         """).fetchall()
-
         return [dict(row) for row in rows]
 
 
@@ -524,13 +498,13 @@ def list_model_logs():
 # =====================================================
 
 def promote_user_to_admin(username: str) -> bool:
-
     with db_connection() as connection:
-
-        cursor = connection.execute("""
+        cursor = connection.execute(
+            """
             UPDATE users
             SET role = 'admin'
             WHERE username = ?
-        """, (username,))
-
+            """,
+            (username.strip(),),
+        )
         return cursor.rowcount > 0
