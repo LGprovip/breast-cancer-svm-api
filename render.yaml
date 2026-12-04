@@ -2,7 +2,7 @@ services:
   - type: web
     name: breast-cancer-svm-api
     runtime: python
-    buildCommand: python -m pip install --upgrade pip setuptools wheel && python -m pip install -
+    buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     autoDeploy: true
