@@ -1,135 +1,198 @@
-from contextlib import asynccontextmanager
-from html import escape
+
+from pathlib import Path
 import json
 import math
-import os
-from pathlib import Path
 from typing import Optional
 
 import joblib
 import numpy as np
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, status
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
-from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import hash_password, verify_password
-from app.database import (
-    create_user,
-    delete_prediction,
-    delete_user,
-    get_prediction,
-    get_prediction_stats,
-    get_user_by_id,
-    get_user_by_username,
-    init_database,
-    list_model_logs,
-    list_predictions,
-    list_users,
-    save_model_log,
-    save_prediction,
-    update_user,
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Request,
+    Form,
 )
 
+from fastapi.responses import (
+    HTMLResponse,
+    RedirectResponse,
+)
+
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from starlette.middleware.sessions import SessionMiddleware
+
+from app.database import (
+    init_database,
+    create_user,
+    get_user_by_username,
+    get_user_by_id,
+    save_prediction,
+    get_prediction,
+    list_predictions,
+    delete_prediction,
+    get_prediction_stats,
+    list_users,
+    update_user,
+    delete_user,
+    save_model_log,
+    list_model_logs,
+)
+
+from app.auth import (
+    hash_password,
+    verify_password,
+)
+
+
 # =========================================================
-# 1. PATHS & SETTINGS
+# 1. PATH
 # =========================================================
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
 ARTIFACT_DIR = BASE_DIR / "artifacts"
+
 MODEL_PATH = ARTIFACT_DIR / "breast_cancer_svm.joblib"
 METADATA_PATH = ARTIFACT_DIR / "metadata.json"
 
 TEMPLATE_DIR = BASE_DIR / "app" / "templates"
+
 TEMPLATE_PATH = TEMPLATE_DIR / "index.html"
 LOGIN_TEMPLATE_PATH = TEMPLATE_DIR / "login.html"
 REGISTER_TEMPLATE_PATH = TEMPLATE_DIR / "register.html"
+
 STATIC_DIR = BASE_DIR / "app" / "static"
 
-SECRET_KEY = os.getenv(
-    "SESSION_SECRET_KEY",
-    "dev-only-change-me-in-production",
-)
-HTTPS_ONLY = os.getenv("HTTPS_ONLY", "false").lower() == "true"
-
 
 # =========================================================
-# 2. LIFESPAN (STARTUP / SHUTDOWN)
+# 2. LOAD MODEL
 # =========================================================
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    if not MODEL_PATH.exists():
-        raise FileNotFoundError(f"Không tìm thấy mô hình: {MODEL_PATH}")
-    if not METADATA_PATH.exists():
-        raise FileNotFoundError(f"Không tìm thấy metadata: {METADATA_PATH}")
-
-    model = joblib.load(MODEL_PATH)
-    with open(METADATA_PATH, "r", encoding="utf-8") as file:
-        metadata = json.load(file)
-
-    init_database()
-
-    metrics = metadata.get("metrics", {})
-    save_model_log(
-        model_name=metadata.get("model_name", "breast-cancer-svm-rbf"),
-        model_version=str(metadata.get("model_version", "1.0.0")),
-        accuracy=metrics.get("accuracy", metadata.get("accuracy")),
-        precision_score=metrics.get("precision", metadata.get("precision")),
-        recall_score=metrics.get("recall", metadata.get("recall")),
-        f1_score=metrics.get("f1", metadata.get("f1")),
-        roc_auc=metrics.get("roc_auc", metadata.get("roc_auc")),
-        notes=metadata.get("warning"),
+if not MODEL_PATH.exists():
+    raise FileNotFoundError(
+        f"Không tìm thấy mô hình: {MODEL_PATH}"
     )
 
-    app.state.model = model
-    app.state.metadata = metadata
-    app.state.feature_names = list(metadata["feature_names"])
-    app.state.class_mapping = {str(k): v for k, v in metadata["class_mapping"].items()}
+if not METADATA_PATH.exists():
+    raise FileNotFoundError(
+        f"Không tìm thấy metadata: {METADATA_PATH}"
+    )
 
-    yield
+model = joblib.load(MODEL_PATH)
+
+with open(METADATA_PATH, "r", encoding="utf-8") as file:
+    metadata = json.load(file)
+
+
+FEATURE_NAMES = metadata["feature_names"]
+CLASS_MAPPING = metadata["class_mapping"]
 
 
 # =========================================================
-# 3. FASTAPI APP & MIDDLEWARE
+# 3. FASTAPI
 # =========================================================
 
 app = FastAPI(
     title="Breast Cancer SVM API",
     description="SVM model for Breast Cancer Wisconsin dataset",
-    version="1.1.0",
-    lifespan=lifespan,
+    version="1.0.0",
 )
 
+
+# =========================================================
+# 4. STATIC CACHE
+# =========================================================
 
 @app.middleware("http")
 async def disable_static_cache(request: Request, call_next):
+
     response = await call_next(request)
+
     if request.url.path.startswith("/static/"):
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Cache-Control"] = (
+            "no-store, no-cache, must-revalidate, max-age=0"
+        )
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
+
     return response
 
 
+# =========================================================
+# 5. SESSION
+# =========================================================
+
 app.add_middleware(
     SessionMiddleware,
-    secret_key=SECRET_KEY,
+    secret_key="CHANGE-THIS-TO-A-LONG-RANDOM-SECRET-KEY",
     max_age=60 * 60 * 24 * 7,
     same_site="lax",
-    https_only=HTTPS_ONLY,
+    https_only=False,
 )
-
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 # =========================================================
-# 4. SCHEMAS
+# 6. DATABASE INITIALIZATION
+# =========================================================
+
+init_database()
+
+# Ghi nhận thông tin mô hình vào database.
+# Chỉ lưu chỉ số nếu metadata có cung cấp.
+
+metrics = metadata.get("metrics", {})
+
+save_model_log(
+    model_name=metadata.get(
+        "model_name",
+        "breast-cancer-svm-rbf"
+    ),
+    model_version=str(
+        metadata.get("model_version", "1.0.0")
+    ),
+    accuracy=metrics.get(
+        "accuracy",
+        metadata.get("accuracy")
+    ),
+    precision_score=metrics.get(
+        "precision",
+        metadata.get("precision")
+    ),
+    recall_score=metrics.get(
+        "recall",
+        metadata.get("recall")
+    ),
+    f1_score=metrics.get(
+        "f1",
+        metadata.get("f1")
+    ),
+    roc_auc=metrics.get(
+        "roc_auc",
+        metadata.get("roc_auc")
+    ),
+    notes=metadata.get("warning"),
+)
+
+
+# =========================================================
+# 7. STATIC FILES
+# =========================================================
+
+app.mount(
+    "/static",
+    StaticFiles(directory=STATIC_DIR),
+    name="static",
+)
+
+
+# =========================================================
+# 8. PYDANTIC MODELS
 # =========================================================
 
 class PredictionRequest(BaseModel):
-    features: dict[str, float] = Field(..., description="Map tên đặc trưng sang giá trị số")
+    features: dict[str, float]
 
 
 class PredictionResponse(BaseModel):
@@ -141,148 +204,180 @@ class PredictionResponse(BaseModel):
     warning: str
 
 
-class AdminUserUpdateRequest(BaseModel):
-    role: Optional[str] = None
-    is_active: Optional[bool] = None
-
-
 # =========================================================
-# 5. DEPENDENCIES & HELPERS
+# 9. AUTHENTICATION HELPERS
 # =========================================================
 
-def get_current_user(request: Request) -> dict:
+def is_logged_in(request: Request) -> bool:
+
+    return request.session.get("user_id") is not None
+
+
+def get_current_username(request: Request):
+
+    return request.session.get("username")
+
+
+def require_login(request: Request) -> int:
+
     user_id = request.session.get("user_id")
+
     if user_id is None:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required.",
+            status_code=401,
+            detail="Authentication required."
         )
 
     user = get_user_by_id(int(user_id))
+
     if user is None or not user["is_active"]:
         request.session.clear()
+
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account is unavailable.",
+            status_code=401,
+            detail="Account is unavailable."
         )
 
-    return user
+    return int(user_id)
 
 
-def get_optional_user(request: Request) -> Optional[dict]:
-    user_id = request.session.get("user_id")
-    if user_id is None:
-        return None
-    user = get_user_by_id(int(user_id))
-    if user is None or not user["is_active"]:
-        request.session.clear()
-        return None
-    return user
+def require_admin(request: Request) -> int:
 
+    user_id = require_login(request)
 
-def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
-    if current_user.get("role") != "admin":
+    user = get_user_by_id(user_id)
+
+    if user["role"] != "admin":
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Administrator permission required.",
+            status_code=403,
+            detail="Administrator permission required."
         )
-    return current_user
+
+    return user_id
 
 
-def render_html(template_path: Path, replacements: dict[str, str], status_code: int = 200) -> HTMLResponse:
+# =========================================================
+# 10. TEMPLATE HELPER
+# =========================================================
+
+def read_template(template_path: Path) -> str:
+
     if not template_path.exists():
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Template not found: {template_path}",
+            status_code=500,
+            detail=f"Template not found: {template_path}"
         )
 
-    html = template_path.read_text(encoding="utf-8")
-    for placeholder, value in replacements.items():
-        html = html.replace(placeholder, escape(str(value)))
+    with open(
+        template_path,
+        "r",
+        encoding="utf-8"
+    ) as file:
 
-    return HTMLResponse(content=html, status_code=status_code)
-
-
-def build_vector(features: dict[str, float], expected_features: list[str]) -> np.ndarray:
-    feature_set = set(expected_features)
-    provided_set = set(features.keys())
-
-    missing = [f for f in expected_features if f not in provided_set]
-    extra = sorted(provided_set - feature_set)
-
-    if missing or extra:
-        detail = {}
-        if missing:
-            detail["missing_features"] = missing
-        if extra:
-            detail["unknown_features"] = extra
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=detail,
-        )
-
-    values: list[float] = []
-    for feature in expected_features:
-        raw_val = features[feature]
-        # bool là subclass của int trong Python nên cần loại trừ
-        if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float)):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Invalid numeric value for feature: {feature}",
-            )
-        num_val = float(raw_val)
-        if not math.isfinite(num_val):
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Value must be finite for feature: {feature}",
-            )
-        values.append(num_val)
-
-    return np.asarray(values, dtype=np.float64).reshape(1, -1)
-
-
-def extract_probabilities(estimator, X: np.ndarray) -> tuple[float, float]:
-    probabilities = estimator.predict_proba(X)[0]
-    classes = getattr(estimator, "classes_", None)
-    if classes is None and hasattr(estimator, "named_steps"):
-        final_step = list(estimator.named_steps.values())[-1]
-        classes = getattr(final_step, "classes_", None)
-
-    prob_malignant = 0.0
-    prob_benign = 0.0
-
-    if classes is not None:
-        for class_val, prob in zip(classes, probabilities):
-            if int(class_val) == 0:
-                prob_malignant = float(prob)
-            elif int(class_val) == 1:
-                prob_benign = float(prob)
-    elif len(probabilities) >= 2:
-        prob_malignant = float(probabilities[0])
-        prob_benign = float(probabilities[1])
-
-    return prob_malignant, prob_benign
+        return file.read()
 
 
 # =========================================================
-# 6. PAGES (AUTH & HOME)
+# 11. BUILD FEATURE VECTOR
+# =========================================================
+
+def build_vector(features: dict[str, float]):
+
+    missing = [
+        feature
+        for feature in FEATURE_NAMES
+        if feature not in features
+    ]
+
+    extra = [
+        feature
+        for feature in features
+        if feature not in FEATURE_NAMES
+    ]
+
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Missing features",
+                "features": missing
+            }
+        )
+
+    if extra:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Unknown features",
+                "features": extra
+            }
+        )
+
+    values = []
+
+    for feature in FEATURE_NAMES:
+
+        value = features[feature]
+
+        if not isinstance(value, (int, float)):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid value for feature: {feature}"
+            )
+
+        if not math.isfinite(float(value)):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Value must be finite: {feature}"
+            )
+
+        values.append(float(value))
+
+    return np.array(values).reshape(1, -1)
+
+
+# =========================================================
+# 12. HOME PAGE
 # =========================================================
 
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request, current_user: Optional[dict] = Depends(get_optional_user)):
-    if current_user is None:
-        return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+def home(request: Request):
 
-    return render_html(
-        TEMPLATE_PATH,
-        {"{{ username }}": current_user.get("username") or "User"},
+    if not is_logged_in(request):
+        return RedirectResponse(
+            url="/login",
+            status_code=303
+        )
+
+    html = read_template(TEMPLATE_PATH)
+
+    username = get_current_username(request)
+
+    html = html.replace(
+        "{{ username }}",
+        str(username or "User")
     )
 
+    return HTMLResponse(content=html)
+
+
+# =========================================================
+# 13. REGISTER - GET
+# =========================================================
 
 @app.get("/register", response_class=HTMLResponse)
 def register_page():
-    return render_html(REGISTER_TEMPLATE_PATH, {"{{ error }}": ""})
 
+    html = read_template(REGISTER_TEMPLATE_PATH)
+
+    html = html.replace("{{ error }}", "")
+
+    return HTMLResponse(content=html)
+
+
+# =========================================================
+# 14. REGISTER - POST
+# =========================================================
 
 @app.post("/register", response_class=HTMLResponse)
 def register(
@@ -291,76 +386,149 @@ def register(
     password: str = Form(...),
     confirm_password: str = Form(...),
 ):
+
     username = username.strip()
     email = email.strip().lower()
 
+    # Kiểm tra username
+
     if len(username) < 3:
-        return render_html(
-            REGISTER_TEMPLATE_PATH,
-            {"{{ error }}": "Username must contain at least 3 characters."},
-            status_code=status.HTTP_400_BAD_REQUEST,
+
+        html = read_template(REGISTER_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Username must contain at least 3 characters."
+            ),
+            status_code=400
         )
 
-    if "@" not in email or "." not in email.split("@")[-1]:
-        return render_html(
-            REGISTER_TEMPLATE_PATH,
-            {"{{ error }}": "Please enter a valid email address."},
-            status_code=status.HTTP_400_BAD_REQUEST,
+    # Kiểm tra email
+
+    if "@" not in email or "." not in email:
+
+        html = read_template(REGISTER_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Please enter a valid email address."
+            ),
+            status_code=400
         )
+
+    # Kiểm tra mật khẩu
 
     if len(password) < 6:
-        return render_html(
-            REGISTER_TEMPLATE_PATH,
-            {"{{ error }}": "Password must contain at least 6 characters."},
-            status_code=status.HTTP_400_BAD_REQUEST,
+
+        html = read_template(REGISTER_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Password must contain at least 6 characters."
+            ),
+            status_code=400
         )
+
+    # Xác nhận mật khẩu
 
     if password != confirm_password:
-        return render_html(
-            REGISTER_TEMPLATE_PATH,
-            {"{{ error }}": "Passwords do not match."},
-            status_code=status.HTTP_400_BAD_REQUEST,
+
+        html = read_template(REGISTER_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Passwords do not match."
+            ),
+            status_code=400
         )
 
-    if get_user_by_username(username):
-        return render_html(
-            REGISTER_TEMPLATE_PATH,
-            {"{{ error }}": "Username or email already exists."},
-            status_code=status.HTTP_400_BAD_REQUEST,
+    # Kiểm tra username đã tồn tại
+
+    existing_user = get_user_by_username(username)
+
+    if existing_user:
+
+        html = read_template(REGISTER_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Username already exists."
+            ),
+            status_code=400
         )
+
+    # Mã hóa mật khẩu
 
     password_hash = hash_password(password)
+
+    # Tạo tài khoản
+
     user_id = create_user(
         username=username,
         email=email,
-        password_hash=password_hash,
+        password_hash=password_hash
     )
 
     if user_id is None:
-        return render_html(
-            REGISTER_TEMPLATE_PATH,
-            {"{{ error }}": "Username or email already exists."},
-            status_code=status.HTTP_400_BAD_REQUEST,
+
+        html = read_template(REGISTER_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Username or email already exists."
+            ),
+            status_code=400
         )
 
     return RedirectResponse(
         url="/login?registered=1",
-        status_code=status.HTTP_303_SEE_OTHER,
+        status_code=303
     )
 
+
+# =========================================================
+# 15. LOGIN - GET
+# =========================================================
 
 @app.get("/login", response_class=HTMLResponse)
-def login_page(request: Request, current_user: Optional[dict] = Depends(get_optional_user)):
-    if current_user is not None:
-        return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+def login_page(request: Request):
 
-    notice = (
-        "Account created successfully. Please login."
-        if request.query_params.get("registered") == "1"
-        else ""
-    )
-    return render_html(LOGIN_TEMPLATE_PATH, {"{{ error }}": notice})
+    if is_logged_in(request):
+        return RedirectResponse(
+            url="/",
+            status_code=303
+        )
 
+    html = read_template(LOGIN_TEMPLATE_PATH)
+
+    registered = request.query_params.get("registered")
+
+    if registered == "1":
+
+        html = html.replace(
+            "{{ error }}",
+            "Account created successfully. Please login."
+        )
+
+    else:
+
+        html = html.replace(
+            "{{ error }}",
+            ""
+        )
+
+    return HTMLResponse(content=html)
+
+
+# =========================================================
+# 16. LOGIN - POST
+# =========================================================
 
 @app.post("/login", response_class=HTMLResponse)
 def login(
@@ -368,108 +536,425 @@ def login(
     username: str = Form(...),
     password: str = Form(...),
 ):
+
     username = username.strip()
+
     user = get_user_by_username(username)
 
-    if not user or not verify_password(password, user["password_hash"]):
-        return render_html(
-            LOGIN_TEMPLATE_PATH,
-            {"{{ error }}": "Invalid username or password."},
-            status_code=status.HTTP_401_UNAUTHORIZED,
+    if not user:
+
+        html = read_template(LOGIN_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Invalid username or password."
+            ),
+            status_code=401
         )
+
+    # Kiểm tra tài khoản có bị khóa không
 
     if not user["is_active"]:
-        return render_html(
-            LOGIN_TEMPLATE_PATH,
-            {"{{ error }}": "This account has been disabled."},
-            status_code=status.HTTP_403_FORBIDDEN,
+
+        html = read_template(LOGIN_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "This account has been disabled."
+            ),
+            status_code=403
         )
 
+    # Kiểm tra mật khẩu
+
+    password_valid = verify_password(
+        password,
+        user["password_hash"]
+    )
+
+    if not password_valid:
+
+        html = read_template(LOGIN_TEMPLATE_PATH)
+
+        return HTMLResponse(
+            content=html.replace(
+                "{{ error }}",
+                "Invalid username or password."
+            ),
+            status_code=401
+        )
+
+    # Tạo session
+
     request.session.clear()
+
     request.session["user_id"] = user["id"]
     request.session["username"] = user["username"]
     request.session["email"] = user["email"]
     request.session["role"] = user["role"]
 
-    return RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(
+        url="/",
+        status_code=303
+    )
 
+
+# =========================================================
+# 17. LOGOUT
+# =========================================================
 
 @app.get("/logout")
 def logout(request: Request):
+
     request.session.clear()
-    return RedirectResponse(url="/login", status_code=status.HTTP_303_SEE_OTHER)
+
+    return RedirectResponse(
+        url="/login",
+        status_code=303
+    )
 
 
 # =========================================================
-# 7. SYSTEM & PREDICTION ENDPOINTS
+# 18. HEALTH CHECK
 # =========================================================
 
 @app.get("/health")
-def health(request: Request):
-    metadata = request.app.state.metadata
+def health():
+
     return {
         "status": "ok",
-        "model_loaded": getattr(request.app.state, "model", None) is not None,
-        "model_version": str(metadata.get("model_version", "1.0.0")),
+        "model_loaded": True,
+        "model_version": metadata.get(
+            "model_version",
+            "1.0.0"
+        )
     }
 
 
+# =========================================================
+# 19. MODEL METADATA
+# =========================================================
+
 @app.get("/metadata")
-def get_metadata(request: Request):
-    return request.app.state.metadata
+def get_metadata():
 
-
-@app.post("/predict", response_model=PredictionResponse)
-def predict(
-    request: Request,
-    payload: PredictionRequest,
-    current_user: dict = Depends(get_current_user),
-):
-    model = request.app.state.model
-    metadata = request.app.state.metadata
-    feature_names = request.app.state.feature_names
-    class_mapping = request.app.state.class_mapping
-
-    X = build_vector(payload.features, feature_names)
-    predicted_class = int(model.predict(X)[0])
-    prob_malignant, prob_benign = extract_probabilities(model, X)
-
-    predicted_label = class_mapping.get(str(predicted_class), str(predicted_class))
-    model_version = str(metadata.get("model_version", "1.0.0"))
-    warning = metadata.get(
-        "warning",
-        "Educational use only; not a medical diagnosis.",
-    )
-
-    save_prediction(
-        user_id=int(current_user["id"]),
-        input_data=payload.features,
-        predicted_class=predicted_class,
-        predicted_label=predicted_label,
-        probability_malignant=prob_malignant,
-        probability_benign=prob_benign,
-        model_version=model_version,
-    )
-
-    return PredictionResponse(
-        predicted_class=predicted_class,
-        predicted_label=predicted_label,
-        probability_malignant=prob_malignant,
-        probability_benign=prob_benign,
-        model_version=model_version,
-        warning=warning,
-    )
+    return metadata
 
 
 # =========================================================
-# 8. USER HISTORY & STATISTICS
+# 20. PREDICTION
+# =========================================================
+
+@app.post(
+    "/predict",
+    response_model=PredictionResponse
+)
+def predict(
+    request: Request,
+    prediction_request: PredictionRequest
+):
+
+    # Bắt buộc đăng nhập
+
+    user_id = require_login(request)
+
+    # Tạo vector đầu vào
+
+    X = build_vector(
+        prediction_request.features
+    )
+
+    # Dự đoán
+
+    prediction = int(model.predict(X)[0])
+
+    probabilities = model.predict_proba(X)[0]
+
+    classes = model.named_steps["svc"].classes_
+
+    probability_malignant = 0.0
+    probability_benign = 0.0
+
+    for class_value, probability in zip(
+        classes,
+        probabilities
+    ):
+
+        if int(class_value) == 0:
+
+            probability_malignant = float(probability)
+
+        elif int(class_value) == 1:
+
+            probability_benign = float(probability)
+
+    predicted_label = CLASS_MAPPING[str(prediction)]
+
+    current_model_version = str(
+        metadata.get("model_version", "1.0.0")
+    )
+
+    # LƯU KẾT QUẢ VÀO DATABASE
+
+    save_prediction(
+        user_id=user_id,
+        input_data=prediction_request.features,
+        predicted_class=prediction,
+        predicted_label=predicted_label,
+        probability_malignant=probability_malignant,
+        probability_benign=probability_benign,
+        model_version=current_model_version
+    )
+
+    return {
+        "predicted_class": prediction,
+        "predicted_label": predicted_label,
+        "probability_malignant": probability_malignant,
+        "probability_benign": probability_benign,
+        "model_version": current_model_version,
+        "warning": metadata.get(
+            "warning",
+            "Educational use only; not a medical diagnosis."
+        )
+    }
+
+
+# =========================================================
+# 21. USER: PREDICTION HISTORY
 # =========================================================
 
 @app.get("/api/history")
 def api_prediction_history(
+    request: Request,
     limit: int = 50,
-    offset: int = 0,
-    current_user: dict = Depends(get_current_user),
+    offset: int = 0
 ):
-    if not (1 <= limit <= 200) or offset < 0:
+
+    user_id = require_login(request)
+
+    if limit < 1 or limit > 200 or offset < 0:
+
         raise HTTPException(
+            status_code=422,
+            detail="Invalid pagination values."
+        )
+
+    return list_predictions(
+        user_id,
+        limit,
+        offset
+    )
+
+
+# =========================================================
+# 22. USER: PREDICTION DETAIL
+# =========================================================
+
+@app.get("/api/history/{prediction_id}")
+def api_prediction_detail(
+    prediction_id: int,
+    request: Request
+):
+
+    user_id = require_login(request)
+
+    item = get_prediction(
+        user_id,
+        prediction_id
+    )
+
+    if item is None:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Prediction not found."
+        )
+
+    return item
+
+
+# =========================================================
+# 23. USER: DELETE HISTORY
+# =========================================================
+
+@app.delete("/api/history/{prediction_id}")
+def api_delete_prediction(
+    prediction_id: int,
+    request: Request
+):
+
+    user_id = require_login(request)
+
+    deleted = delete_prediction(
+        user_id,
+        prediction_id
+    )
+
+    if not deleted:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Prediction not found."
+        )
+
+    return {
+        "message": "Prediction deleted successfully."
+    }
+
+
+# =========================================================
+# 24. USER: STATISTICS
+# =========================================================
+
+@app.get("/api/statistics")
+def api_prediction_statistics(request: Request):
+
+    user_id = require_login(request)
+
+    return get_prediction_stats(user_id)
+
+
+# =========================================================
+# 25. ADMIN: USER LIST
+# =========================================================
+
+@app.get("/api/admin/users")
+def api_admin_users(
+    request: Request,
+    limit: int = 100,
+    offset: int = 0
+):
+
+    require_admin(request)
+
+    if limit < 1 or limit > 500 or offset < 0:
+
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid pagination values."
+        )
+
+    return list_users(
+        limit,
+        offset
+    )
+
+
+# =========================================================
+# 26. ADMIN: UPDATE USER
+# =========================================================
+
+@app.patch("/api/admin/users/{target_user_id}")
+def api_admin_update_user(
+    target_user_id: int,
+    request: Request,
+    role: Optional[str] = None,
+    is_active: Optional[bool] = None
+):
+
+    admin_id = require_admin(request)
+
+    # Không cho phép tự khóa hoặc tự hạ quyền chính mình
+
+    if target_user_id == admin_id:
+
+        if role == "user" or is_active is False:
+
+            raise HTTPException(
+                status_code=400,
+                detail="You cannot demote or disable your own account."
+            )
+
+    if role is not None and role not in {"admin", "user"}:
+
+        raise HTTPException(
+            status_code=422,
+            detail="role must be 'admin' or 'user'."
+        )
+
+    updated = update_user(
+        target_user_id,
+        role=role,
+        is_active=is_active
+    )
+
+    if not updated:
+
+        raise HTTPException(
+            status_code=404,
+            detail="User not found or no changes supplied."
+        )
+
+    return {
+        "message": "User updated successfully."
+    }
+
+
+# =========================================================
+# 27. ADMIN: DELETE USER
+# =========================================================
+
+@app.delete("/api/admin/users/{target_user_id}")
+def api_admin_delete_user(
+    target_user_id: int,
+    request: Request
+):
+
+    admin_id = require_admin(request)
+
+    if target_user_id == admin_id:
+
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot delete your own account."
+        )
+
+    deleted = delete_user(target_user_id)
+
+    if not deleted:
+
+        raise HTTPException(
+            status_code=404,
+            detail="User not found."
+        )
+
+    return {
+        "message": "User and associated prediction history deleted."
+    }
+
+
+# =========================================================
+# 28. ADMIN: SYSTEM STATISTICS
+# =========================================================
+
+@app.get("/api/admin/statistics")
+def api_admin_statistics(request: Request):
+
+    require_admin(request)
+
+    stats = get_prediction_stats()
+
+    users_data = list_users(
+        limit=1,
+        offset=0
+    )
+
+    stats["users_total"] = users_data["total"]
+
+    return stats
+
+
+# =========================================================
+# 29. ADMIN: MODEL LOGS
+# =========================================================
+
+@app.get("/api/admin/models")
+def api_admin_models(request: Request):
+
+    require_admin(request)
+
+    return {
+        "items": list_model_logs()
+    }
