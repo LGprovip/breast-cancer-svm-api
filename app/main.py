@@ -956,5 +956,5 @@ def api_admin_models(request: Request):
     require_admin(request)
 
     return {
-        "model_logs": list_model_logs()
+        "items": list_model_logs()
     }
