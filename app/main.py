@@ -684,9 +684,7 @@ def predict(
 
         if int(class_value) == 0:
 
-               probability_malignant = float(
-                probability
-            )
+            probability_malignant = float(probability)
 
         elif int(class_value) == 1:
 
@@ -700,8 +698,8 @@ def predict(
 
     # LƯU KẾT QUẢ VÀO DATABASE
 
-    app.database.save_prediction(
-        user_id=user_id, 
+    save_prediction(
+        user_id=user_id,
         input_data=prediction_request.features,
         predicted_class=prediction,
         predicted_label=predicted_label,
@@ -743,7 +741,7 @@ def api_prediction_history(
             detail="Invalid pagination values."
         )
 
-    return app.database.list_predictions(
+    return list_predictions(
         user_id,
         limit,
         offset
@@ -762,7 +760,7 @@ def api_prediction_detail(
 
     user_id = require_login(request)
 
-    item = app.database.get_prediction(
+    item = get_prediction(
         user_id,
         prediction_id
     )
@@ -789,7 +787,7 @@ def api_delete_prediction(
 
     user_id = require_login(request)
 
-    deleted = app.database.delete_prediction(
+    deleted = delete_prediction(
         user_id,
         prediction_id
     )
@@ -815,7 +813,7 @@ def api_prediction_statistics(request: Request):
 
     user_id = require_login(request)
 
-    return app.database.get_prediction_stats(user_id)
+    return get_prediction_stats(user_id)
 
 
 # =========================================================
@@ -838,7 +836,7 @@ def api_admin_users(
             detail="Invalid pagination values."
         )
 
-    return app.database.list_users(
+    return list_users(
         limit,
         offset
     )
@@ -876,7 +874,7 @@ def api_admin_update_user(
             detail="role must be 'admin' or 'user'."
         )
 
-    updated = app.database.update_user(
+    updated = update_user(
         target_user_id,
         role=role,
         is_active=is_active
@@ -913,7 +911,7 @@ def api_admin_delete_user(
             detail="You cannot delete your own account."
         )
 
-    deleted = app.database.delete_user(target_user_id)
+    deleted = delete_user(target_user_id)
 
     if not deleted:
 
@@ -936,9 +934,9 @@ def api_admin_statistics(request: Request):
 
     require_admin(request)
 
-    stats = app.database.get_prediction_stats()
+    stats = get_prediction_stats()
 
-    users_data = app.database.list_users(
+    users_data = list_users(
         limit=1,
         offset=0
     )
@@ -958,5 +956,5 @@ def api_admin_models(request: Request):
     require_admin(request)
 
     return {
-        "items": app.database.list_model_logs()
+        "items": list_model_logs()
     }
