@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="vi">
 
 <head>
 
@@ -19,7 +19,7 @@
 
     <link
         rel="stylesheet"
-        href="/static/style.css?v=20"
+        href="/static/style.css?v=21"
     >
 
 </head>
@@ -98,6 +98,15 @@
 
     </div>
 
+
+        <div class="app-nav" role="tablist" aria-label="Main navigation">
+            <button class="app-nav-button active" type="button" data-target="prediction">🧬 Dự đoán</button>
+            <button class="app-nav-button" type="button" data-target="history">🕘 Lịch sử</button>
+            <button class="app-nav-button" type="button" data-target="statistics">📊 Thống kê</button>
+            <button class="app-nav-button admin-only hidden" type="button" data-target="admin">👥 Quản lý</button>
+            <button class="app-nav-button admin-only hidden" type="button" data-target="models">🧠 Mô hình</button>
+        </div>
+
 </header>
 
 
@@ -110,7 +119,7 @@
 
     <!-- HERO -->
 
-    <section class="hero">
+    <section class="hero" data-page="prediction">
 
         <div class="hero-content">
 
@@ -177,7 +186,7 @@
 
     <!-- SYSTEM STATUS -->
 
-    <section class="system-panel">
+    <section class="system-panel" data-page="prediction">
 
         <div class="system-item">
 
@@ -242,7 +251,7 @@
 
     <!-- INPUT CARD -->
 
-    <section class="glass-card">
+    <section class="glass-card" data-page="prediction">
 
         <div class="section-heading">
 
@@ -349,7 +358,7 @@
 
     <section
         id="resultCard"
-        class="result-card hidden"
+        class="result-card hidden" data-page="prediction"
     >
 
         <div class="result-header">
@@ -492,9 +501,104 @@
     </section>
 
 
+
+    <!-- ===================================================== -->
+    <!-- HISTORY PAGE -->
+    <!-- ===================================================== -->
+    <section id="historyPage" class="glass-card database-page hidden" data-page="history">
+        <div class="section-heading">
+            <div>
+                <div class="section-kicker">DATABASE / HISTORY</div>
+                <h2>Lịch sử dự đoán</h2>
+                <p>Các lần phân loại được lưu trong SQLite theo tài khoản của bạn.</p>
+            </div>
+            <button class="secondary-button" id="refreshHistory" type="button">↻ Làm mới</button>
+        </div>
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>Mã</th><th>Kết quả</th><th>Xác suất ác tính</th><th>Xác suất lành tính</th><th>Phiên bản</th><th>Thời gian</th><th></th></tr></thead>
+                <tbody id="historyTableBody"><tr><td colspan="7" class="empty-cell">Đang tải lịch sử...</td></tr></tbody>
+            </table>
+        </div>
+        <div class="table-footer">
+            <span id="historyCount">0 bản ghi</span>
+            <div class="pagination">
+                <button class="ghost-button" id="historyPrev" type="button">← Trước</button>
+                <span id="historyPageLabel">Trang 1</span>
+                <button class="ghost-button" id="historyNext" type="button">Sau →</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ===================================================== -->
+    <!-- STATISTICS PAGE -->
+    <!-- ===================================================== -->
+    <section id="statisticsPage" class="glass-card database-page hidden" data-page="statistics">
+        <div class="section-heading">
+            <div>
+                <div class="section-kicker">DATABASE / ANALYTICS</div>
+                <h2>Thống kê dự đoán</h2>
+                <p>Tổng hợp kết quả dự đoán được ghi nhận trong tài khoản.</p>
+            </div>
+            <button class="secondary-button" id="refreshStats" type="button">↻ Làm mới</button>
+        </div>
+        <div class="stats-grid">
+            <article class="stat-card"><span>TỔNG LẦN DỰ ĐOÁN</span><strong id="statTotal">0</strong><small>Tất cả bản ghi của bạn</small></article>
+            <article class="stat-card"><span>MALIGNANT</span><strong class="stat-red" id="statMalignant">0</strong><small>Kết quả phân loại ác tính</small></article>
+            <article class="stat-card"><span>BENIGN</span><strong class="stat-green" id="statBenign">0</strong><small>Kết quả phân loại lành tính</small></article>
+            <article class="stat-card"><span>TB. XÁC SUẤT MALIGNANT</span><strong id="statAverage">0%</strong><small>Trung bình các lần dự đoán</small></article>
+        </div>
+        <div class="chart-panel">
+            <div class="chart-title">Hoạt động dự đoán theo ngày <span>30 ngày gần nhất có dữ liệu</span></div>
+            <div id="dailyChart" class="daily-chart"><div class="empty-cell">Chưa có dữ liệu thống kê.</div></div>
+        </div>
+    </section>
+
+    <!-- ===================================================== -->
+    <!-- ADMIN PAGE -->
+    <!-- ===================================================== -->
+    <section id="adminPage" class="glass-card database-page hidden" data-page="admin">
+        <div class="section-heading">
+            <div>
+                <div class="section-kicker">ADMIN / USER MANAGEMENT</div>
+                <h2>Quản lý tài khoản</h2>
+                <p>Quản lý vai trò, trạng thái hoạt động và lịch sử dự đoán của người dùng.</p>
+            </div>
+            <button class="secondary-button" id="refreshUsers" type="button">↻ Làm mới</button>
+        </div>
+        <div class="stats-grid admin-summary">
+            <article class="stat-card"><span>TỔNG TÀI KHOẢN</span><strong id="adminUsersTotal">0</strong><small>Tài khoản trong hệ thống</small></article>
+            <article class="stat-card"><span>TỔNG DỰ ĐOÁN</span><strong id="adminPredictionsTotal">0</strong><small>Tất cả người dùng</small></article>
+            <article class="stat-card"><span>MALIGNANT</span><strong class="stat-red" id="adminMalignantTotal">0</strong><small>Kết quả ác tính</small></article>
+            <article class="stat-card"><span>BENIGN</span><strong class="stat-green" id="adminBenignTotal">0</strong><small>Kết quả lành tính</small></article>
+        </div>
+        <div class="table-wrap">
+            <table class="data-table">
+                <thead><tr><th>ID</th><th>Tài khoản</th><th>Email</th><th>Vai trò</th><th>Trạng thái</th><th>Số dự đoán</th><th>Ngày tạo</th><th>Thao tác</th></tr></thead>
+                <tbody id="usersTableBody"><tr><td colspan="8" class="empty-cell">Đang tải danh sách...</td></tr></tbody>
+            </table>
+        </div>
+        <div class="table-footer"><span id="usersCount">0 tài khoản</span></div>
+    </section>
+
+    <!-- ===================================================== -->
+    <!-- MODEL PAGE -->
+    <!-- ===================================================== -->
+    <section id="modelsPage" class="glass-card database-page hidden" data-page="models">
+        <div class="section-heading">
+            <div>
+                <div class="section-kicker">ADMIN / MODEL REGISTRY</div>
+                <h2>Quản lý mô hình</h2>
+                <p>Các phiên bản mô hình và chỉ số đánh giá đã được ghi vào cơ sở dữ liệu.</p>
+            </div>
+            <button class="secondary-button" id="refreshModels" type="button">↻ Làm mới</button>
+        </div>
+        <div id="modelsGrid" class="models-grid"><div class="empty-cell">Đang tải thông tin mô hình...</div></div>
+    </section>
+
     <!-- FOOTER -->
 
-    <footer>
+    <footer data-page="prediction">
 
         <div>
             Breast Cancer AI
@@ -870,6 +974,9 @@ document
         document
             .getElementById("resultCard")
             .classList.add("hidden");
+        document
+            .getElementById("resultCard")
+            .classList.remove("result-visible");
 
 
         showToast(
@@ -1025,6 +1132,7 @@ function showResult(data) {
     resultCard.classList.remove(
         "hidden"
     );
+    resultCard.classList.add("result-visible");
 
 
     const malignant =
@@ -1271,6 +1379,242 @@ if (
     themeButton.textContent = "☀";
 
 }
+
+
+/* =====================================================
+   SQLITE DASHBOARD: HISTORY / STATS / ADMIN
+===================================================== */
+let activePage = "prediction";
+let historyOffset = 0;
+const historyLimit = 10;
+
+function escapeHTML(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[char]));
+}
+
+function formatDate(value) {
+    if (!value) return "—";
+    const date = new Date(value.replace(" ", "T") + (value.endsWith("Z") ? "" : ""));
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleString("vi-VN");
+}
+
+async function apiRequest(url, options = {}) {
+    const response = await fetch(url, {
+        credentials: "same-origin",
+        ...options,
+        headers: { ...(options.headers || {}) }
+    });
+    let data = {};
+    try { data = await response.json(); } catch (_) {}
+    if (!response.ok) {
+        if (response.status === 401) {
+            window.location.href = "/login";
+            throw new Error("Phiên đăng nhập đã hết hạn.");
+        }
+        throw new Error(data.detail || data.message || `Lỗi HTTP ${response.status}`);
+    }
+    return data;
+}
+
+function activatePage(page) {
+    activePage = page;
+    document.querySelectorAll("[data-page]").forEach(element => {
+        const isResultCard = element.id === "resultCard";
+        const shouldHideResult = isResultCard && !element.classList.contains("result-visible");
+        element.classList.toggle(
+            "hidden",
+            element.dataset.page !== page || (isResultCard && (page !== "prediction" || shouldHideResult))
+        );
+    });
+    document.querySelectorAll(".app-nav-button").forEach(button => {
+        button.classList.toggle("active", button.dataset.target === page);
+    });
+    if (page === "history") loadHistory();
+    if (page === "statistics") loadStatistics();
+    if (page === "admin") loadUsers();
+    if (page === "models") loadModels();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+document.querySelectorAll(".app-nav-button").forEach(button => {
+    button.addEventListener("click", () => activatePage(button.dataset.target));
+});
+
+async function loadHistory() {
+    const body = document.getElementById("historyTableBody");
+    body.innerHTML = '<tr><td colspan="7" class="empty-cell">Đang tải...</td></tr>';
+    try {
+        const result = await apiRequest(`/api/history?limit=${historyLimit}&offset=${historyOffset}`);
+        const items = result.items || [];
+        const total = Number(result.total || 0);
+        body.innerHTML = items.length ? items.map(item => `
+            <tr>
+                <td>#${item.id}</td>
+                <td><span class="result-chip ${String(item.predicted_label).toLowerCase()}">${escapeHTML(item.predicted_label)}</span></td>
+                <td>${(Number(item.probability_malignant) * 100).toFixed(2)}%</td>
+                <td>${(Number(item.probability_benign) * 100).toFixed(2)}%</td>
+                <td>${escapeHTML(item.model_version)}</td>
+                <td>${escapeHTML(formatDate(item.created_at))}</td>
+                <td><button class="table-action danger" type="button" onclick="deleteHistory(${Number(item.id)})">Xóa</button></td>
+            </tr>`).join("") : '<tr><td colspan="7" class="empty-cell">Bạn chưa có lịch sử dự đoán.</td></tr>';
+        document.getElementById("historyCount").textContent = `${total} bản ghi`;
+        document.getElementById("historyPageLabel").textContent = `Trang ${Math.floor(historyOffset / historyLimit) + 1}`;
+        document.getElementById("historyPrev").disabled = historyOffset === 0;
+        document.getElementById("historyNext").disabled = historyOffset + historyLimit >= total;
+    } catch (error) {
+        body.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHTML(error.message)}</td></tr>`;
+    }
+}
+
+async function deleteHistory(id) {
+    if (!confirm(`Bạn có chắc muốn xóa bản ghi #${id}?`)) return;
+    try {
+        await apiRequest(`/api/history/${id}`, { method: "DELETE" });
+        showToast("Đã xóa bản ghi lịch sử.", "✓");
+        loadHistory();
+    } catch (error) { showToast(error.message, "!"); }
+}
+
+document.getElementById("historyPrev").addEventListener("click", () => {
+    historyOffset = Math.max(0, historyOffset - historyLimit);
+    loadHistory();
+});
+document.getElementById("historyNext").addEventListener("click", () => {
+    historyOffset += historyLimit;
+    loadHistory();
+});
+document.getElementById("refreshHistory").addEventListener("click", loadHistory);
+
+async function loadStatistics() {
+    try {
+        const stats = await apiRequest("/api/statistics");
+        document.getElementById("statTotal").textContent = stats.total ?? 0;
+        document.getElementById("statMalignant").textContent = stats.malignant ?? 0;
+        document.getElementById("statBenign").textContent = stats.benign ?? 0;
+        document.getElementById("statAverage").textContent =
+            `${(Number(stats.avg_probability_malignant || 0) * 100).toFixed(1)}%`;
+
+        const chart = document.getElementById("dailyChart");
+        const days = stats.daily || [];
+        if (!days.length) {
+            chart.innerHTML = '<div class="empty-cell">Chưa có dữ liệu thống kê.</div>';
+            return;
+        }
+        const max = Math.max(1, ...days.map(day => Number(day.count || 0)));
+        chart.innerHTML = days.map(day => {
+            const count = Number(day.count || 0);
+            const height = Math.max(5, count / max * 100);
+            return `<div class="chart-column" title="${escapeHTML(day.day)}: ${count} lượt">
+                <strong>${count}</strong><div class="chart-bar" style="height:${height}%"></div>
+                <small>${escapeHTML(String(day.day).slice(5))}</small></div>`;
+        }).join("");
+    } catch (error) {
+        showToast(error.message, "!");
+    }
+}
+document.getElementById("refreshStats").addEventListener("click", loadStatistics);
+
+async function loadUsers() {
+    const body = document.getElementById("usersTableBody");
+    body.innerHTML = '<tr><td colspan="8" class="empty-cell">Đang tải...</td></tr>';
+    try {
+        const result = await apiRequest("/api/admin/users?limit=200&offset=0");
+        const users = result.items || [];
+        try {
+            const summary = await apiRequest("/api/admin/statistics");
+            document.getElementById("adminUsersTotal").textContent = summary.users_total ?? result.total ?? 0;
+            document.getElementById("adminPredictionsTotal").textContent = summary.total ?? 0;
+            document.getElementById("adminMalignantTotal").textContent = summary.malignant ?? 0;
+            document.getElementById("adminBenignTotal").textContent = summary.benign ?? 0;
+        } catch (_) {}
+        body.innerHTML = users.length ? users.map(user => `
+            <tr>
+                <td>${user.id}</td>
+                <td><strong>${escapeHTML(user.username)}</strong></td>
+                <td>${escapeHTML(user.email)}</td>
+                <td><span class="role-chip">${escapeHTML(user.role)}</span></td>
+                <td><span class="status-chip ${user.is_active ? "enabled" : "disabled"}">${user.is_active ? "Hoạt động" : "Đã khóa"}</span></td>
+                <td>${user.prediction_count ?? 0}</td>
+                <td>${escapeHTML(formatDate(user.created_at))}</td>
+                <td class="action-cell">
+                    <button class="table-action" type="button" onclick="changeUserRole(${user.id}, '${user.role === "admin" ? "user" : "admin"}')">${user.role === "admin" ? "Hạ quyền" : "Cấp admin"}</button>
+                    <button class="table-action" type="button" onclick="toggleUserStatus(${user.id}, ${user.is_active ? "false" : "true"})">${user.is_active ? "Khóa" : "Mở khóa"}</button>
+                    <button class="table-action danger" type="button" onclick="removeUser(${user.id})">Xóa</button>
+                </td>
+            </tr>`).join("") : '<tr><td colspan="8" class="empty-cell">Chưa có tài khoản.</td></tr>';
+        document.getElementById("usersCount").textContent = `${result.total || 0} tài khoản`;
+    } catch (error) {
+        body.innerHTML = `<tr><td colspan="8" class="empty-cell">${escapeHTML(error.message)}</td></tr>`;
+    }
+}
+
+async function patchUser(id, params) {
+    const query = new URLSearchParams(params);
+    await apiRequest(`/api/admin/users/${id}?${query.toString()}`, { method: "PATCH" });
+    showToast("Đã cập nhật tài khoản.", "✓");
+    loadUsers();
+}
+function changeUserRole(id, role) {
+    if (confirm(`Xác nhận đổi vai trò tài khoản #${id} thành ${role}?`)) patchUser(id, { role });
+}
+function toggleUserStatus(id, active) {
+    if (confirm(`Xác nhận ${active ? "mở khóa" : "khóa"} tài khoản #${id}?`)) patchUser(id, { is_active: active });
+}
+async function removeUser(id) {
+    if (!confirm(`Xóa tài khoản #${id} và toàn bộ lịch sử dự đoán liên quan?`)) return;
+    try {
+        await apiRequest(`/api/admin/users/${id}`, { method: "DELETE" });
+        showToast("Đã xóa tài khoản.", "✓");
+        loadUsers();
+    } catch (error) { showToast(error.message, "!"); }
+}
+document.getElementById("refreshUsers").addEventListener("click", loadUsers);
+
+async function loadModels() {
+    const grid = document.getElementById("modelsGrid");
+    grid.innerHTML = '<div class="empty-cell">Đang tải...</div>';
+    try {
+        const result = await apiRequest("/api/admin/models");
+        const items = result.items || [];
+        grid.innerHTML = items.length ? items.map(model => `
+            <article class="model-card">
+                <div class="model-card-top"><span class="role-chip">${escapeHTML(model.model_name)}</span><span class="status-chip enabled">Đã ghi nhận</span></div>
+                <h3>Version ${escapeHTML(model.model_version)}</h3>
+                <div class="model-metrics">
+                    <div><small>Accuracy</small><strong>${model.accuracy == null ? "—" : (Number(model.accuracy) * 100).toFixed(2) + "%"}</strong></div>
+                    <div><small>Precision</small><strong>${model.precision_score == null ? "—" : (Number(model.precision_score) * 100).toFixed(2) + "%"}</strong></div>
+                    <div><small>Recall</small><strong>${model.recall_score == null ? "—" : (Number(model.recall_score) * 100).toFixed(2) + "%"}</strong></div>
+                    <div><small>F1-score</small><strong>${model.f1_score == null ? "—" : (Number(model.f1_score) * 100).toFixed(2) + "%"}</strong></div>
+                    <div><small>ROC-AUC</small><strong>${model.roc_auc == null ? "—" : Number(model.roc_auc).toFixed(4)}</strong></div>
+                </div>
+                <p>${escapeHTML(model.notes || "Không có ghi chú.")}</p>
+                <small class="model-date">${escapeHTML(formatDate(model.created_at))}</small>
+            </article>`).join("") : '<div class="empty-cell">Chưa có nhật ký mô hình.</div>';
+    } catch (error) {
+        grid.innerHTML = `<div class="empty-cell">${escapeHTML(error.message)}</div>`;
+    }
+}
+document.getElementById("refreshModels").addEventListener("click", loadModels);
+
+/* Chỉ hiện các tab quản trị nếu tài khoản có quyền admin. */
+(async function checkAdminAccess() {
+    try {
+        await apiRequest("/api/admin/users?limit=1&offset=0");
+        document.querySelectorAll(".admin-only").forEach(button => button.classList.remove("hidden"));
+    } catch (_) {
+        document.querySelectorAll(".admin-only").forEach(button => button.classList.add("hidden"));
+    }
+})();
+
+/* Sau mỗi lần dự đoán thành công, các trang thống kê sẽ lấy lại dữ liệu mới. */
+const originalShowResult = showResult;
+showResult = function(data) {
+    originalShowResult(data);
+    if (activePage === "history") loadHistory();
+    if (activePage === "statistics") loadStatistics();
+};
 
 </script>
 
