@@ -23,22 +23,7 @@ from fastapi.staticfiles import StaticFiles
 import pydantic
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.database import (
-    init_database,
-    create_user,
-    get_user_by_username,
-    get_user_by_id,
-    save_prediction,
-    get_prediction,
-    list_predictions,
-    delete_prediction,
-    get_prediction_stats,
-    list_users,
-    update_user,
-    delete_user,
-    save_model_log,
-    list_model_logs,
-)
+import app.database
 
 from app.auth import (
     hash_password,
@@ -84,6 +69,8 @@ model = joblib.load(MODEL_PATH)
 
 with open(METADATA_PATH, "r", encoding="utf-8") as file:
     metadata = json.load(file)
+
+    
 FEATURE_NAMES = metadata["feature_names"]
 CLASS_MAPPING = metadata["class_mapping"]
 
@@ -135,14 +122,14 @@ app.add_middleware(
 # 6. DATABASE INITIALIZATION
 # =========================================================
 
-init_database()
+app.database.init_database()
 
 # Ghi nhận thông tin mô hình vào database.
 # Chỉ lưu chỉ số nếu metadata có cung cấp.
 
 metrics = metadata.get("metrics", {})
 
-save_model_log(
+app.database.save_model_log(
     model_name=metadata.get(
         "model_name",
         "breast-cancer-svm-rbf"
@@ -226,7 +213,7 @@ def require_login(request: Request) -> int:
             detail="Authentication required."
         )
 
-    user = get_user_by_id(int(user_id))
+    user = app.database.get_user_by_id(int(user_id))
 
     if user is None or not user["is_active"]:
         request.session.clear()
@@ -243,7 +230,7 @@ def require_admin(request: Request) -> int:
 
     user_id = require_login(request)
 
-    user = get_user_by_id(user_id)
+    user = app.database.get_user_by_id(user_id)
 
     if user["role"] != "admin":
         raise HTTPException(
@@ -449,7 +436,7 @@ def register(
 
     # Kiểm tra username đã tồn tại
 
-    existing_user = get_user_by_username(username)
+    existing_user = app.database.get_user_by_username(username)
 
     if existing_user:
 
@@ -469,7 +456,7 @@ def register(
 
     # Tạo tài khoản
 
-    user_id = create_user(
+    user_id = app.database.create_user(
         username=username,
         email=email,
         password_hash=password_hash
@@ -540,7 +527,7 @@ def login(
 
     username = username.strip()
 
-    user = get_user_by_username(username)
+    user = app.database.get_user_by_username(username)
 
     if not user:
 
@@ -699,7 +686,7 @@ def predict(
 
     # LƯU KẾT QUẢ VÀO DATABASE
 
-    save_prediction(
+    app.database.save_prediction(
         user_id=user_id,
         input_data=prediction_request.features,
         predicted_class=prediction,
@@ -742,7 +729,7 @@ def api_prediction_history(
             detail="Invalid pagination values."
         )
 
-    return list_predictions(
+    return app.database.list_predictions(
         user_id,
         limit,
         offset
@@ -761,7 +748,7 @@ def api_prediction_detail(
 
     user_id = require_login(request)
 
-    item = get_prediction(
+    item = app.database.get_prediction(
         user_id,
         prediction_id
     )
@@ -788,7 +775,7 @@ def api_delete_prediction(
 
     user_id = require_login(request)
 
-    deleted = delete_prediction(
+    deleted = app.database.delete_prediction(
         user_id,
         prediction_id
     )
@@ -814,7 +801,7 @@ def api_prediction_statistics(request: Request):
 
     user_id = require_login(request)
 
-    return get_prediction_stats(user_id)
+    return app.database.get_prediction_stats(user_id)
 
 
 # =========================================================
@@ -837,7 +824,7 @@ def api_admin_users(
             detail="Invalid pagination values."
         )
 
-    return list_users(
+    return app.database.list_users(
         limit,
         offset
     )
@@ -875,7 +862,7 @@ def api_admin_update_user(
             detail="role must be 'admin' or 'user'."
         )
 
-    updated = update_user(
+    updated = app.database.update_user(
         target_user_id,
         role=role,
         is_active=is_active
@@ -912,7 +899,7 @@ def api_admin_delete_user(
             detail="You cannot delete your own account."
         )
 
-    deleted = delete_user(target_user_id)
+    deleted = app.database.delete_user(target_user_id)
 
     if not deleted:
 
@@ -935,9 +922,9 @@ def api_admin_statistics(request: Request):
 
     require_admin(request)
 
-    stats = get_prediction_stats()
+    stats = app.database.get_prediction_stats()
 
-    users_data = list_users(
+    users_data = app.database.list_users(
         limit=1,
         offset=0
     )
@@ -957,5 +944,5 @@ def api_admin_models(request: Request):
     require_admin(request)
 
     return {
-        "items": list_model_logs()
+        "items": app.database.list_model_logs()
     }
